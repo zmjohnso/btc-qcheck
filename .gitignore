@@ -1,0 +1,3 @@
+__pycache__/
+# Wallet exports contain your real addresses. Never commit them.
+*.csv
