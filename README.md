@@ -61,6 +61,38 @@ bc1p...                                                          P2TR      0.020
 - Over Tor each address costs several round trips, so large wallets take a few minutes.
   Progress is printed to stderr.
 
+## Verify your setup
+
+A result of "0 exposed" is also what a misconfigured setup would show, so test it once against two
+public addresses that are known to be exposed. Save this as `controls.csv`:
+
+```
+Address
+bc1qf9hja4cy9y79mdj03xvfgcs2598wkp5dg9stje
+bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0
+```
+
+Then run it with the same connection options you use for your own addresses:
+
+```
+python3 btc_qcheck.py controls.csv --host 192.168.1.10 --port 50001
+```
+
+Both addresses must come back as exposed (balances may differ):
+
+```
+bc1qf9hja4cy9y79mdj03xvfgcs2598wkp5dg9stje   P2WPKH  ...  EXPOSED (spent from)
+bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0   P2TR  ...  EXPOSED (address type)
+```
+
+- The first address has spent on-chain, so it stays exposed permanently. It exercises your
+  server's history and raw-transaction replies.
+- The second is a Taproot address from the BIP 350 test vectors. It exercises the address-type rule.
+
+If either shows `ok`, or the run errors out, do not trust the results for your own addresses.
+Check that your server is fully synced. This check has been verified against Electrs 0.11.1 only;
+other servers such as Fulcrum have not been tested.
+
 ## Getting your addresses
 
 The tool reads any CSV whose header row contains a column named exactly `Address`. Other columns
