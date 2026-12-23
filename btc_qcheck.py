@@ -262,17 +262,26 @@ def main():
     tx_cache, rows = {}, []
     for i, addr in enumerate(addresses, 1):
         print(f"checking {i}/{len(addresses)}", end="\r", file=sys.stderr, flush=True)
+        try:
+            classify(addr)
+        except ValueError:
+            rows.append((addr, "?", None, "NOT CHECKED (unsupported address)"))
+            continue
         rows.append((addr, *check_address(client, addr, tx_cache)))
     print(" " * 30, end="\r", file=sys.stderr)
 
     print(f"{'ADDRESS':<64} {'TYPE':<7} {'BTC':>14}  STATUS")
     for addr, kind, sats, status in rows:
-        print(f"{addr:<64} {kind:<7} {sats / 1e8:>14.8f}  {status}")
+        btc = "-" if sats is None else f"{sats / 1e8:.8f}"
+        print(f"{addr:<64} {kind:<7} {btc:>14}  {status}")
+    checked = [r for r in rows if r[2] is not None]
     exposed = [r for r in rows if r[3].startswith("EXPOSED")]
-    total = sum(r[2] for r in rows)
+    total = sum(r[2] for r in checked)
     at_risk = sum(r[2] for r in exposed)
-    print(f"\n{len(exposed)} of {len(rows)} addresses exposed, {at_risk / 1e8:.8f} of {total / 1e8:.8f} BTC")
+    print(f"\n{len(exposed)} of {len(checked)} addresses exposed, {at_risk / 1e8:.8f} of {total / 1e8:.8f} BTC")
     print("Note: keys exposed off-chain (signed messages, BCH spends) are not detected.")
+    if len(checked) < len(rows):
+        sys.exit(f"WARNING: {len(rows) - len(checked)} address(es) NOT CHECKED; see the table above.")
 
 
 if __name__ == "__main__":

@@ -22,7 +22,13 @@ This is the same definition used by the [Bitcoin Risq List](https://bitcoin-risq
 but computed locally from your own addresses instead of looked up in a published list.
 
 **Not detected:** keys exposed off-chain, such as signed messages or spends on a Bitcoin fork
-(for example Bitcoin Cash). `ok` means "not exposed on the Bitcoin chain", not "safe".
+(for example Bitcoin Cash).
+
+Also not detected: a key published by a transaction outside the address's own history, such as a
+P2PK or bare multisig output paying the same key. For example, `16LoW7y83wtawMg5XmT4M3Q7EdjjUmenjM`
+reports `ok` although the coinbase of block 7 shows its key.
+
+`ok` means "not exposed on the Bitcoin chain", not "safe".
 
 ## Quick start
 
@@ -165,7 +171,8 @@ vectors and never touch the network.
 
 ## Limitations
 
-- Mainnet addresses only: P2PKH, P2SH, P2WPKH, P2WSH, P2TR. Anything else stops the run with an error.
+- Mainnet addresses only: P2PKH, P2SH, P2WPKH, P2WSH, P2TR. Anything else is listed as
+  `NOT CHECKED`, left out of the totals, and makes the run exit with an error.
 - Addresses are queried one at a time.
 - Not security advice. If you find exposed funds, the general guidance is to move them to a fresh
   address that hides its key (P2PKH, P2SH, P2WPKH or P2WSH) and not reuse addresses afterward.

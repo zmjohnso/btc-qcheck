@@ -1,11 +1,14 @@
+import contextlib
 import csv
 import hashlib
+import io
 import json
 import socket
 import socketserver
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 import btc_qcheck as m
 
@@ -168,6 +171,18 @@ class EndToEndTests(unittest.TestCase):
             client.close()
             proxy.shutdown()
             proxy.server_close()
+
+    def test_unsupported_address_is_reported_and_the_rest_still_checked(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".csv", delete=False) as f:
+            f.write(f"Address\n{ADDR['P2WPKH'][0]}\nnot-an-address\n{ADDR['P2TR'][0]}\n")
+        argv = ["btc_qcheck.py", f.name, "--port", str(self.server.server_address[1])]
+        out = io.StringIO()
+        with mock.patch("sys.argv", argv), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as exit_:
+            m.main()
+        self.assertIn("NOT CHECKED", str(exit_.exception.code))
+        self.assertIn("NOT CHECKED (unsupported address)", out.getvalue())
+        self.assertIn("1 of 2 addresses exposed, 0.00007000 of 0.00012000 BTC", out.getvalue())
 
     def test_read_addresses_dedups_and_validates_header(self):
         with tempfile.NamedTemporaryFile("w", suffix=".csv", newline="", delete=False) as f:
