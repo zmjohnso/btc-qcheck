@@ -14,6 +14,7 @@ Usage:
   btc_qcheck.py UTXOS.csv --host abc...xyz.onion --port 50001 --proxy 127.0.0.1:9050
 """
 import argparse
+import contextlib
 import csv
 import hashlib
 import json
@@ -25,6 +26,9 @@ import sys
 
 B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 BECH32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+
+
+MAX_REPLY = 16 * 1024 * 1024  # bytes; the largest transaction is about 8 MB as hex
 
 
 def sha256d(b):
@@ -197,7 +201,10 @@ def recv_exact(sock, n):
 def socks5_connect(proxy, host, port, timeout):
     """Connect to host:port through a SOCKS5 proxy (e.g. Tor). The proxy resolves the name,
     so .onion hosts work and no DNS lookup happens locally."""
-    sock = socket.create_connection(proxy, timeout=timeout)
+    try:
+        sock = socket.create_connection(proxy, timeout=timeout)
+    except OSError as e:
+        raise ConnectionError(f"Can't reach the Tor proxy at {proxy[0]}:{proxy[1]}. Is Tor running? ({e})")
     sock.sendall(b"\x05\x01\x00")  # version 5, one method: no auth
     if recv_exact(sock, 2) != b"\x05\x00":
         raise ConnectionError("SOCKS5 proxy refused the no-auth handshake")
@@ -235,7 +242,14 @@ class Electrum:
         self.next_id += 1
         self.f.write(json.dumps({"id": self.next_id, "method": method, "params": list(params)}).encode() + b"\n")
         self.f.flush()
-        reply = json.loads(self.f.readline())
+        line = self.f.readline(MAX_REPLY + 1)
+        if len(line) > MAX_REPLY:
+            raise ConnectionError("server reply is too large")
+        if not line.endswith(b"\n"):
+            raise ConnectionError("server closed the connection")
+        reply = json.loads(line)
+        if reply.get("id") != self.next_id:
+            raise ConnectionError("server reply does not match the request")
         if "error" in reply and reply["error"]:
             raise RuntimeError(f"{method}: {reply['error']}")
         return reply["result"]
@@ -281,8 +295,9 @@ def read_addresses(paths):
             if "Address" not in (reader.fieldnames or []):
                 sys.exit(f"{path}: no 'Address' column. Sparrow: UTXOs tab > Export. Other wallets: see README.")
             for row in reader:
-                if row["Address"]:
-                    seen[row["Address"]] = None
+                address = (row["Address"] or "").strip()
+                if address:
+                    seen[address] = None
     return list(seen)
 
 
@@ -303,17 +318,33 @@ def main():
         proxy = (phost, int(pport))
 
     addresses = read_addresses(args.utxo_csv)
-    client = Electrum(args.host, args.port, args.ssl, proxy)
-    tx_cache, rows = {}, []
+    try:
+        client = Electrum(args.host, args.port, args.ssl, proxy)
+    except OSError as e:
+        sys.exit(f"Can't connect to {args.host}:{args.port}: {e}")
+    tx_cache, rows, errors, lost = {}, [], [], False
     for i, addr in enumerate(addresses, 1):
         print(f"checking {i}/{len(addresses)}", end="\r", file=sys.stderr, flush=True)
         try:
-            classify(addr)
+            kind = classify(addr)[0]
         except ValueError:
             rows.append((addr, "?", None, "NOT CHECKED (unsupported address)"))
             continue
-        rows.append((addr, *check_address(client, addr, tx_cache)))
+        if not lost:
+            try:
+                rows.append((addr, *check_address(client, addr, tx_cache)))
+                continue
+            except RuntimeError as e:  # the server refused this request; the connection still works
+                errors.append(f"{addr}: {e}")
+                rows.append((addr, kind, None, "NOT CHECKED (server error)"))
+                continue
+            except OSError as e:  # includes timeouts; the connection can't be reused
+                errors.append(f"connection lost at {addr}: {e}")
+                lost = True
+        rows.append((addr, kind, None, "NOT CHECKED (connection lost)"))
     print(" " * 30, end="\r", file=sys.stderr)
+    with contextlib.suppress(OSError):
+        client.close()
 
     print(f"{'ADDRESS':<64} {'TYPE':<7} {'BTC':>14}  STATUS")
     for addr, kind, sats, status in rows:
@@ -326,7 +357,8 @@ def main():
     print(f"\n{len(exposed)} of {len(checked)} addresses exposed, {at_risk / 1e8:.8f} of {total / 1e8:.8f} BTC")
     print("Note: keys exposed off-chain (signed messages, BCH spends) are not detected.")
     if len(checked) < len(rows):
-        sys.exit(f"WARNING: {len(rows) - len(checked)} address(es) NOT CHECKED; see the table above.")
+        sys.exit("\n".join([f"WARNING: {len(rows) - len(checked)} address(es) NOT CHECKED; see the table above.",
+                            *errors]))
 
 
 if __name__ == "__main__":

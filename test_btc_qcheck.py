@@ -77,11 +77,18 @@ class FakeElectrum(socketserver.StreamRequestHandler):
     chain = {}  # scripthash -> [txid]; set per test
     txs = {}  # txid -> raw bytes
     balances = {}  # scripthash -> sats
+    errors = set()  # scripthashes whose history the server refuses
+    drops = set()  # scripthashes whose history request closes the connection
 
     def handle(self):
         for line in self.rfile:
             req = json.loads(line)
             method, params = req["method"], req["params"]
+            if method == "blockchain.scripthash.get_history" and params[0] in self.drops:
+                return
+            if method == "blockchain.scripthash.get_history" and params[0] in self.errors:
+                self.wfile.write(json.dumps({"id": req["id"], "error": "history too large"}).encode() + b"\n")
+                continue
             if method == "server.version":
                 result = ["fake", "1.4"]
             elif method == "blockchain.scripthash.get_history":
@@ -134,6 +141,7 @@ class EndToEndTests(unittest.TestCase):
     def setUp(self):
         spk = {k: bytes.fromhex(v[1]) for k, v in ADDR.items()}
         self.spk = spk
+        FakeElectrum.errors, FakeElectrum.drops = set(), set()
         # P2WPKH: funded, never spent.  P2PKH: funded then spent from.  P2TR: funded only.
         # P2SH: funded, then spent with change back to itself (self-send).
         fund_wpkh = make_tx([("11" * 32, 0)], [spk["P2WPKH"]])
@@ -204,6 +212,54 @@ class EndToEndTests(unittest.TestCase):
         self.assertIn("NOT CHECKED", str(exit_.exception.code))
         self.assertIn("NOT CHECKED (unsupported address)", out.getvalue())
         self.assertIn("1 of 2 addresses exposed, 0.00007000 of 0.00012000 BTC", out.getvalue())
+
+    def run_main(self, kinds, *extra):
+        with tempfile.NamedTemporaryFile("w", suffix=".csv", delete=False) as f:
+            f.write("Address\n" + "".join(f"{ADDR[k][0]}\n" for k in kinds))
+        argv = ["btc_qcheck.py", f.name, "--port", str(self.server.server_address[1]), *extra]
+        out = io.StringIO()
+        with mock.patch("sys.argv", argv), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as exit_:
+            m.main()
+        return out.getvalue(), str(exit_.exception.code)
+
+    def test_server_error_skips_only_that_address(self):
+        FakeElectrum.errors = {m.scripthash(self.spk["P2PKH"])}
+        out, code = self.run_main(["P2WPKH", "P2PKH", "P2TR"])
+        self.assertIn("NOT CHECKED (server error)", out)
+        self.assertIn("1 of 2 addresses exposed", out)
+        self.assertIn("1 address(es) NOT CHECKED", code)
+        self.assertIn("history too large", code)
+
+    def test_lost_connection_keeps_earlier_results(self):
+        FakeElectrum.drops = {m.scripthash(self.spk["P2PKH"])}
+        out, code = self.run_main(["P2WPKH", "P2PKH", "P2TR"])
+        self.assertEqual(out.count("NOT CHECKED (connection lost)"), 2)
+        self.assertIn("0 of 1 addresses exposed", out)
+        self.assertIn("2 address(es) NOT CHECKED", code)
+
+    def test_unreachable_server_or_proxy_gives_one_line(self):
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            closed = s.getsockname()[1]
+        _, code = self.run_main(["P2WPKH"], "--port", str(closed))
+        self.assertIn(f"Can't connect to 127.0.0.1:{closed}", code)
+        _, code = self.run_main(["P2WPKH"], "--proxy", f"127.0.0.1:{closed}")
+        self.assertIn(f"Can't reach the Tor proxy at 127.0.0.1:{closed}", code)
+
+    def test_reply_with_wrong_id_or_oversize_is_rejected(self):
+        self.client.next_id += 1
+        good = self.client.f
+        for reply in (b'{"id": 999, "result": 1}\n', b"x" * 100):
+            self.client.f = mock.Mock(readline=io.BytesIO(reply).readline)
+            with mock.patch.object(m, "MAX_REPLY", 50), self.assertRaises(ConnectionError):
+                self.client.call("server.ping")
+        self.client.f = good
+
+    def test_read_addresses_strips_spaces(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".csv", delete=False) as f:
+            f.write(f"Address\n  {ADDR['P2TR'][0]} \n{ADDR['P2TR'][0]}\n   \n")
+        self.assertEqual(m.read_addresses([f.name]), [ADDR["P2TR"][0]])
 
     def test_read_addresses_dedups_and_validates_header(self):
         with tempfile.NamedTemporaryFile("w", suffix=".csv", newline="", delete=False) as f:

@@ -64,7 +64,10 @@ bc1p...                                                          P2TR      0.020
 | Tor onion service | `--host YOURADDRESS.onion --port 50001 --proxy 127.0.0.1:9050` |
 
 - `--ssl` does **not** verify the certificate, because home servers are usually self-signed.
-  Only use it with a server you control.
+  Only use it with a server you control. It hides traffic from passive listeners, but does not
+  stop someone on the path from impersonating your server.
+- Plain TCP is unencrypted: anyone on the path can read which addresses you check. Use it only on
+  your own network.
 - For `--proxy`, run a local Tor SOCKS proxy: the Tor daemon listens on `127.0.0.1:9050`
   (`brew install tor && brew services start tor`) and Tor Browser on `127.0.0.1:9150`.
   Name resolution happens inside Tor, so `.onion` hosts work and no local DNS lookup occurs.
@@ -178,6 +181,8 @@ vectors and never touch the network.
 - Mainnet addresses only: P2PKH, P2SH, P2WPKH, P2WSH, P2TR. Anything else is listed as
   `NOT CHECKED`, left out of the totals, and makes the run exit with an error.
 - Addresses are queried one at a time.
+- An address the server returns an error for is listed as `NOT CHECKED`. If the connection drops or
+  times out, that address and all later ones are listed as `NOT CHECKED`; run the tool again.
 - Not security advice. If you find exposed funds, the general guidance is to move them to a fresh
   address that hides its key (P2PKH, P2SH, P2WPKH or P2WSH) and not reuse addresses afterward.
 
