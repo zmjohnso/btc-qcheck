@@ -42,6 +42,40 @@ def base58check_decode(s):
     return raw[0], raw[1:-4]
 
 
+def ripemd160(data):
+    """Pure Python, because some OpenSSL builds leave it out of hashlib."""
+    def words(s):
+        return [int(c, 16) for c in s]
+
+    # message word order (rl, rr) and rotate amounts (sl, sr), one hex digit per step
+    rl = words("0123456789abcdef" "74d1a6f3c0952eb8" "3ae49f812706db5c" "19ba08c4d37fe562" "40597c2ae138b6fd")
+    rr = words("5e7092b4d6f81a3c" "6b370d5aef8c4912" "f5137e69b8c2a04d" "86413bf05c2d97ae" "cfa4158762de039b")
+    sl = words("befc5879bdef6798" "768db97f7cf9b7dc" "bd67e9dfe8d65c75" "bcefef989e56865c" "9f5b68dc5cdeb856")
+    sr = words("899bdff5778beec6" "9df7c89b77c76fdb" "97fb866ecd5edd75" "f58bee6e69c9c5f8" "85c9c5e68d65fdbb")
+    fs = [lambda x, y, z: x ^ y ^ z, lambda x, y, z: (x & y) | (~x & z), lambda x, y, z: (x | ~y) ^ z,
+          lambda x, y, z: (x & z) | (y & ~z), lambda x, y, z: x ^ (y | ~z)]
+    kl = [0, 0x5A827999, 0x6ED9EBA1, 0x8F1BBCDC, 0xA953FD4E]
+    kr = [0x50A28BE6, 0x5C4DD124, 0x6D703EF3, 0x7A6D76E9, 0]
+
+    def rol(x, n):
+        return (x << n | x >> (32 - n)) & 0xFFFFFFFF
+
+    h = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0]
+    msg = data + b"\x80" + b"\x00" * ((55 - len(data)) % 64) + (8 * len(data)).to_bytes(8, "little")
+    for off in range(0, len(msg), 64):
+        x = [int.from_bytes(msg[off + i:off + i + 4], "little") for i in range(0, 64, 4)]
+        ends = []
+        for r, s, k, order in ((rl, sl, kl, fs), (rr, sr, kr, fs[::-1])):
+            a, b, c, d, e = h
+            for j in range(80):
+                t = (rol((a + order[j // 16](b, c, d) + x[r[j]] + k[j // 16]) & 0xFFFFFFFF, s[j]) + e) & 0xFFFFFFFF
+                a, b, c, d, e = e, t, b, rol(c, 10), d
+            ends.append((a, b, c, d, e))
+        left, right = ends
+        h = [(h[(i + 1) % 5] + left[(i + 2) % 5] + right[(i + 3) % 5]) & 0xFFFFFFFF for i in range(5)]
+    return b"".join(v.to_bytes(4, "little") for v in h)
+
+
 def bech32_polymod(values):
     gen = [0x3B6A57B2, 0x26508E6D, 0x1EA119FA, 0x3D4233DD, 0x2A1462B3]
     chk = 1
@@ -96,6 +130,13 @@ def classify(addr):
     if prefix == 0x05 and len(h) == 20:
         return "P2SH", b"\xa9\x14" + h + b"\x87"
     raise ValueError(f"unsupported address {addr}")
+
+
+def sibling_scripts(h):
+    """The P2PKH, P2WPKH and P2SH-P2WPKH scripts of one public key hash."""
+    redeem = b"\x00\x14" + h
+    return [b"\x76\xa9\x14" + h + b"\x88\xac", redeem,
+            b"\xa9\x14" + ripemd160(hashlib.sha256(redeem).digest()) + b"\x87"]
 
 
 def scripthash(spk):
@@ -223,6 +264,10 @@ def check_address(client, addr, tx_cache):
         status = "EXPOSED (address type)"
     elif spent_from(client, spk, tx_cache):
         status = "EXPOSED (spent from)"
+    elif kind in ("P2PKH", "P2WPKH") and any(
+            spent_from(client, s, tx_cache)
+            for s in sibling_scripts(spk[3:23] if kind == "P2PKH" else spk[2:]) if s != spk):
+        status = "EXPOSED (key spent elsewhere)"
     else:
         status = "ok"
     return kind, sats, status

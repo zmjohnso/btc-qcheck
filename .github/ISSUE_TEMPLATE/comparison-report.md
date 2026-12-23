@@ -22,7 +22,7 @@ Please do not attach files. Paste text into this issue instead.
 
 One row per script or address that differs.
 
-| Address or script | btc-qcheck output (`ok`, `EXPOSED (address type)` or `EXPOSED (spent from)`) | Other tool's level | Spent after the other tool's block? (yes / no / unknown) |
+| Address or script | btc-qcheck output (`ok`, `EXPOSED (address type)`, `EXPOSED (spent from)` or `EXPOSED (key spent elsewhere)`) | Other tool's level | Spent after the other tool's block? (yes / no / unknown) |
 |---|---|---|---|
 |  |  |  |  |
 

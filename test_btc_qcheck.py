@@ -52,6 +52,17 @@ class AddressTests(unittest.TestCase):
             m.classify("1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN3")
 
 
+class SiblingTests(unittest.TestCase):
+    def test_ripemd160_vectors(self):
+        self.assertEqual(m.ripemd160(b"").hex(), "9c1185a5c5e9fc54612808977ee8f548b2258d31")
+        self.assertEqual(m.ripemd160(b"abc").hex(), "8eb208f7e05d987a9b044a8e98c6b087f15a0bfc")
+        self.assertEqual(m.ripemd160(b"a" * 80).hex(), hashlib.new("ripemd160", b"a" * 80).hexdigest())
+
+    def test_p2sh_p2wpkh_sibling_of_bip173_key(self):
+        h = bytes.fromhex("751e76e8199196d454941c45d1b3a323f1433bd6")
+        self.assertIn(m.classify("3JvL6Ymt8MVWiCNHC7oWU6nLeHNJKLZGLN")[1], m.sibling_scripts(h))
+
+
 class TxParseTests(unittest.TestCase):
     def test_legacy_and_segwit_parse_the_same(self):
         prev = "ab" * 32
@@ -157,6 +168,16 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(got["P2PKH"], ("P2PKH", 0, "EXPOSED (spent from)"))
         self.assertEqual(got["P2TR"], ("P2TR", 7000, "EXPOSED (address type)"))
         self.assertEqual(got["P2SH"], ("P2SH", 1000, "EXPOSED (spent from)"))
+
+    def test_key_spent_from_under_another_address_type(self):
+        h = bytes.fromhex(ADDR["P2WPKH"][1])[2:]
+        for i, spent in enumerate(m.sibling_scripts(h)):
+            fund = make_tx([(f"{0x55 + i:02x}" * 32, 0)], [spent])
+            spend = make_tx([(txid_of(fund), 0)], [self.spk["P2TR"]])
+            FakeElectrum.txs.update({txid_of(r): r for r in (fund, spend)})
+            FakeElectrum.chain = {m.scripthash(spent): [txid_of(fund), txid_of(spend)]}
+            expected = "EXPOSED (spent from)" if spent == self.spk["P2WPKH"] else "EXPOSED (key spent elsewhere)"
+            self.assertEqual(m.check_address(self.client, ADDR["P2WPKH"][0], {}), ("P2WPKH", 5000, expected))
 
     def test_connects_through_socks5_proxy_by_hostname(self):
         FakeSocks5.requested = []

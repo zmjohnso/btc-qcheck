@@ -14,9 +14,10 @@ An address that holds funds is flagged when its public key is already visible on
 |---|---|
 | Address type | Taproot (`bc1p...`) reveals the key as soon as it receives funds |
 | Address reuse | Any address that has ever been spent from (confirmed or in the mempool) has revealed its key |
+| Key reuse | A `1...` or `bc1q...` address whose key was spent from under its `1...`, `bc1q...` or `3...` (wrapped SegWit) form |
 
-Addresses that have never spent and are not Taproot (P2PKH `1...`, P2SH `3...`, P2WPKH/P2WSH `bc1q...`)
-report `ok`. The spend check also catches an address that spent and sent the change back to itself.
+Other addresses that have never spent and are not Taproot (P2PKH `1...`, P2SH `3...`,
+P2WPKH/P2WSH `bc1q...`) report `ok`. The spend check also catches an address that spent and sent the change back to itself.
 
 This is the same definition used by the [Bitcoin Risq List](https://bitcoin-risq-list.projecteleven.com/),
 but computed locally from your own addresses instead of looked up in a published list.
@@ -27,6 +28,9 @@ but computed locally from your own addresses instead of looked up in a published
 Also not detected: a key published by a transaction outside the address's own history, such as a
 P2PK or bare multisig output paying the same key. For example, `16LoW7y83wtawMg5XmT4M3Q7EdjjUmenjM`
 reports `ok` although the coinbase of block 7 shows its key.
+
+Key reuse across address types is only partly covered: a `3...` address is not checked against the
+other forms of its key, and keys reused in multisig or Taproot scripts are not detected.
 
 `ok` means "not exposed on the Bitcoin chain", not "safe".
 
